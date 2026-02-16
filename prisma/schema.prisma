@@ -1,32 +1,340 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
 }
 
+// Роли пользователей
+enum UserRole {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+// Статус продавца
+enum SellerStatus {
+  PENDING    // На модерации
+  APPROVED   // Одобрен
+  REJECTED   // Отклонен
+}
+
+// Статус заказа
+enum OrderStatus {
+  PENDING    // Ожидает обработки
+  CONFIRMED  // Подтвержден
+  SHIPPED    // Отправлен
+  DELIVERED  // Доставлен
+  CANCELLED  // Отменен
+}
+
+// Пользователи системы (покупатели и продавцы)
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(cuid())
+  email        String   @unique
+  password     String
+  name         String?
+  phone        String?
+  role         UserRole @default(BUYER)
+  avatar       String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Отношения
+  seller          Seller?
+  orders          Order[]
+  cartItems       CartItem[]
+  addresses       Address[]
+  favoriteProducts  FavoriteProduct[]
+  favoriteSellers   FavoriteSeller[]
+
+  @@map("users")
 }
 
-model Post {
+// Профиль продавца
+model Seller {
+  id              String       @id @default(cuid())
+  userId          String       @unique
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Информация о продавце
+  farmName        String       // Название хозяйства
+  description     String?      // Описание хозяйства
+  address         String?      // Адрес
+  region          String?      // Регион
+  logo            String?      // Логотип
+  banner          String?      // Баннер
+  
+  // Контакты
+  contactPhone    String?
+  contactEmail    String?
+  website         String?
+  
+  // Статус и модерация
+  status          SellerStatus @default(PENDING)
+  verified        Boolean      @default(false)  // Верифицирован
+  documents       String?      // Ссылка на документы (JSON)
+  
+  // Рейтинг и статистика
+  rating          Float        @default(0)
+  reviewsCount    Int          @default(0)
+  salesCount      Int          @default(0)
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Отношения
+  products        Product[]
+  orders          Order[]
+  favoriteSellers   FavoriteSeller[]
+
+  @@map("sellers")
+}
+
+// Категории товаров
+model Category {
+  id          String     @id @default(cuid())
+  name        String
+  slug        String     @unique
+  description String?
+  image       String?
+  icon        String?
+  parentId    String?
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  sortOrder   Int        @default(0)
+  active      Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Отношения
+  products    Product[]
+
+  @@map("categories")
+}
+
+// Товары
+model Product {
+  id          String   @id @default(cuid())
+  sellerId    String
+  seller      Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id])
+  
+  // Основная информация
+  name        String
+  slug        String   @unique
+  description String?
+  
+  // Изображения (JSON массив URL)
+  images      String?  // JSON: ["url1", "url2", ...]
+  mainImage   String?
+  
+  // Цены и наличие
+  price       Float
+  oldPrice    Float?   // Старая цена (для скидок)
+  unit        String   @default("шт") // шт, кг, л, упак
+  weight      Float?   // Вес в кг
+  stock       Int      @default(0)
+  
+  // Характеристики (JSON)
+  features    String?  // JSON: {"key": "value", ...}
+  
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  keywords        String?
+  
+  // Статус
+  active      Boolean  @default(true)
+  featured    Boolean  @default(false) // Рекомендуемый
+  
+  // Статистика
+  views       Int      @default(0)
+  salesCount  Int      @default(0)
+  rating      Float    @default(0)
+  reviewsCount Int     @default(0)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Отношения
+  orderItems        OrderItem[]
+  cartItems         CartItem[]
+  favoriteProducts  FavoriteProduct[]
+
+  @@map("products")
+}
+
+// Заказы
+model Order {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique
+  
+  // Покупатель
+  userId      String?
+  user        User?       @relation(fields: [userId], references: [id])
+  
+  // Продавец (для упрощения - один продавец на заказ)
+  sellerId    String
+  seller      Seller      @relation(fields: [sellerId], references: [id])
+  
+  // Контактные данные
+  customerName    String
+  customerPhone   String
+  customerEmail   String?
+  
+  // Доставка
+  deliveryAddress String?
+  deliveryCity    String?
+  deliveryRegion  String?
+  deliveryZip     String?
+  deliveryComment String?
+  deliveryMethod  String?   // pickup, courier, cdek, etc.
+  deliveryPrice   Float     @default(0)
+  
+  // Суммы
+  subtotal    Float       // Сумма товаров
+  discount    Float       @default(0)
+  total       Float       // Итого к оплате
+  
+  // Статус
+  status      OrderStatus @default(PENDING)
+  paid        Boolean     @default(false)
+  paymentMethod String?
+  paymentId     String?   // ID платежа в платежной системе
+  
+  // Комментарий к заказу
+  comment     String?
+  
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Отношения
+  items       OrderItem[]
+
+  @@map("orders")
+}
+
+// Элементы заказа
+model OrderItem {
   id        String   @id @default(cuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  
+  // Snapshot данных товара на момент заказа
+  productName  String
+  productImage String?
+  price        Float
+  quantity     Int
+  unit         String
+  total        Float    // price * quantity
+  
+  @@map("order_items")
+}
+
+// Корзина
+model CartItem {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  quantity  Int      @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+  @@map("cart_items")
+}
+
+// Адреса доставки
+model Address {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title       String   // Название адреса (Дом, Работа и т.д.)
+  fullName    String   // ФИО получателя
+  phone       String   // Телефон
+  region      String?  // Регион/Область
+  city        String   // Город
+  street      String   // Улица
+  house       String   // Дом
+  apartment   String?  // Квартира
+  postalCode  String?  // Почтовый индекс
+  comment     String?  // Комментарий к адресу
+  isDefault   Boolean  @default(false) // Основной адрес
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("addresses")
+}
+
+// Избранное - товары
+model FavoriteProduct {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@map("favorite_products")
+}
+
+// Избранное - продавцы
+model FavoriteSeller {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sellerId  String
+  seller    Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, sellerId])
+  @@map("favorite_sellers")
+}
+
+// Статические страницы (О нас, Доставка, Контакты и т.д.)
+model StaticPage {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  title           String
+  content         String   // HTML контент
+  metaTitle       String?
+  metaDescription String?
+  keywords        String?
+  published       Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("static_pages")
+}
+
+// Настройки сайта
+model SiteSettings {
+  id              String   @id @default(cuid())
+  key             String   @unique
+  value           String
+  description     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("site_settings")
 }
